@@ -1,0 +1,40 @@
+name: Test and package
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-2022]
+        python: ["3.12"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest
+      - name: Package
+        run: pyinstaller packaging/sbl_annotator.spec --noconfirm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SBL-Annotator-${{ runner.os }}
+          path: |
+            dist/SBL Annotator/
+            dist/SBL Annotator.app/
+          if-no-files-found: error
+
