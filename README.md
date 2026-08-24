@@ -4,7 +4,7 @@ SBL Annotator is an independent Windows/macOS desktop app for labeling exact
 behavior durations on full videos and exporting SBL-compatible datasets. It is
 not an official Single Behavior Lab or ALMIR component.
 
-![SBL Annotator](docs/ui-qa.png)
+![SBL Annotator application](docs/sbl-annotator-application.png)
 
 ## Install and run
 
