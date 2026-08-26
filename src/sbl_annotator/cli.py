@@ -12,7 +12,12 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("project", type=Path, help="Path to a .sbla.json project")
     result.add_argument("--output", "-o", required=True, type=Path, help="Export destination")
     result.add_argument("--overwrite", action="store_true", help="Atomically replace an existing export")
-    result.add_argument("--copy-raw", action="store_true", help="Copy source videos into data/raw_videos")
+    result.add_argument(
+        "--copy-raw",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Copy source videos into data/raw_videos (enabled by default)",
+    )
     return result
 
 

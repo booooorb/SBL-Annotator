@@ -117,7 +117,7 @@ class ExportSettings:
     hard_negative_margin_seconds: float = 0.10
     hard_negative_min_separation: int = 6
     random_seed: int = 42
-    copy_raw_videos: bool = False
+    copy_raw_videos: bool = True
 
     @classmethod
     def from_dict(cls, value: dict[str, Any] | None) -> "ExportSettings":
@@ -233,4 +233,3 @@ def validate_video(
         if item.target_class not in allowed or item.target_class == background_class:
             errors.append(f"{video.filename}: invalid hard-negative target.")
     return errors
-

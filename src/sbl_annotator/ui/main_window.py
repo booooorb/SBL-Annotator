@@ -89,8 +89,11 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(12, 10, 12, 8)
         outer.setSpacing(8)
         splitter = QSplitter()
+        splitter.setChildrenCollapsible(False)
 
         left = QWidget()
+        self.video_panel = left
+        left.setMinimumWidth(250)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 8, 0)
         heading = QLabel("VIDEOS")
@@ -102,18 +105,26 @@ class MainWindow(QMainWindow):
         add_video = QPushButton("+ Add videos")
         add_video.clicked.connect(self.add_videos)
         left_layout.addWidget(add_video)
-        relink = QPushButton("Relink selected…")
-        relink.clicked.connect(self.relink_video)
-        left_layout.addWidget(relink)
+        self.relink_video_button = QPushButton("Relink selected…")
+        self.relink_video_button.clicked.connect(self.relink_video)
+        left_layout.addWidget(self.relink_video_button)
+        self.remove_video_button = QPushButton("Remove video…")
+        self.remove_video_button.setObjectName("dangerButton")
+        self.remove_video_button.setToolTip(
+            "Remove this video and its annotations from the project; the source file is never deleted."
+        )
+        self.remove_video_button.clicked.connect(self.remove_video)
+        left_layout.addWidget(self.remove_video_button)
         splitter.addWidget(left)
 
         center = QWidget()
+        center.setMinimumWidth(480)
         center_layout = QVBoxLayout(center)
         center_layout.setContentsMargins(6, 0, 6, 0)
         self.video_surface = QLabel("Add a video to begin")
         self.video_surface.setObjectName("videoSurface")
         self.video_surface.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.video_surface.setMinimumSize(640, 380)
+        self.video_surface.setMinimumSize(480, 270)
         self.video_widget = QVideoWidget()
         self.video_widget.setStyleSheet("background: #090a0c;")
         self.video_stack = QStackedWidget()
@@ -122,33 +133,41 @@ class MainWindow(QMainWindow):
         self.video_stack.setCurrentWidget(self.video_surface)
         self.media_player.setVideoOutput(self.video_widget)
         center_layout.addWidget(self.video_stack, 1)
-        controls = QHBoxLayout()
+        transport = QHBoxLayout()
         self.play_button = QPushButton("▶ Play")
         self.play_button.clicked.connect(self.toggle_play)
-        controls.addWidget(self.play_button)
+        transport.addWidget(self.play_button)
         for text, amount in (("−10", -10), ("−1", -1), ("+1", 1), ("+10", 10)):
             button = QPushButton(text)
             button.setToolTip(f"Move source cursor {amount:+d} frame(s)")
             button.clicked.connect(lambda checked=False, step=amount: self.nudge_cursor(step))
-            controls.addWidget(button)
-        self.seek_slider = QSlider(Qt.Orientation.Horizontal)
-        self.seek_slider.sliderPressed.connect(self._begin_slider_scrub)
-        self.seek_slider.sliderMoved.connect(self._preview_slider_frame)
-        self.seek_slider.sliderReleased.connect(self._finish_slider_scrub)
-        controls.addWidget(self.seek_slider, 1)
-        self.time_label = QLabel("Frame —")
-        self.time_label.setMinimumWidth(190)
-        controls.addWidget(self.time_label)
+            transport.addWidget(button)
+        transport.addStretch(1)
+        transport.addWidget(QLabel("Playback"))
         self.speed = QComboBox()
         for value in (0.25, 0.5, 1.0, 2.0):
             self.speed.addItem(f"{value:g}×", value)
         self.speed.setCurrentIndex(2)
         self.speed.currentIndexChanged.connect(self._playback_speed_changed)
-        controls.addWidget(self.speed)
-        center_layout.addLayout(controls)
+        transport.addWidget(self.speed)
+        center_layout.addLayout(transport)
+
+        seek_controls = QHBoxLayout()
+        self.seek_slider = QSlider(Qt.Orientation.Horizontal)
+        self.seek_slider.sliderPressed.connect(self._begin_slider_scrub)
+        self.seek_slider.sliderMoved.connect(self._preview_slider_frame)
+        self.seek_slider.sliderReleased.connect(self._finish_slider_scrub)
+        seek_controls.addWidget(self.seek_slider, 1)
+        self.time_label = QLabel("Frame —")
+        self.time_label.setMinimumWidth(185)
+        self.time_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        seek_controls.addWidget(self.time_label)
+        center_layout.addLayout(seek_controls)
         splitter.addWidget(center)
 
         right = QWidget()
+        self.annotation_panel = right
+        right.setMinimumWidth(300)
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(8, 0, 0, 0)
         behavior_heading = QLabel("ACTIVE BEHAVIOR")
@@ -179,7 +198,7 @@ class MainWindow(QMainWindow):
         note.setObjectName("muted")
         right_layout.addWidget(note)
         right_layout.addSpacing(8)
-        selected_heading = QLabel("SELECTED BOUT — SOURCE FRAMES")
+        selected_heading = QLabel("SELECTED BOUT · SOURCE FRAMES")
         selected_heading.setObjectName("muted")
         right_layout.addWidget(selected_heading)
         selected_grid = QGridLayout()
@@ -215,6 +234,16 @@ class MainWindow(QMainWindow):
         go_end = QPushButton("Go end")
         go_end.clicked.connect(lambda: self.go_to_selected_boundary("end"))
         selected_grid.addWidget(go_end, 2, 2, 1, 3)
+        self.snap_start_button = QPushButton("Start @ cursor")
+        self.snap_start_button.setMinimumWidth(110)
+        self.snap_start_button.setToolTip("Move the selected bout's first frame to the player cursor")
+        self.snap_start_button.clicked.connect(lambda: self.snap_selected_boundary("start"))
+        selected_grid.addWidget(self.snap_start_button, 3, 0, 1, 2)
+        self.snap_end_button = QPushButton("End @ cursor")
+        self.snap_end_button.setMinimumWidth(110)
+        self.snap_end_button.setToolTip("Include the player cursor as the selected bout's last frame")
+        self.snap_end_button.clicked.connect(lambda: self.snap_selected_boundary("end"))
+        selected_grid.addWidget(self.snap_end_button, 3, 2, 1, 3)
         right_layout.addLayout(selected_grid)
         self._selected_controls = [
             self.selected_start,
@@ -225,15 +254,21 @@ class MainWindow(QMainWindow):
             end_plus,
             go_start,
             go_end,
+            self.snap_start_button,
+            self.snap_end_button,
         ]
         bouts_heading = QLabel("BOUTS")
         bouts_heading.setObjectName("muted")
         right_layout.addWidget(bouts_heading)
         self.bout_list = QListWidget()
+        self.bout_list.setMinimumHeight(80)
         self.bout_list.currentItemChanged.connect(self._bout_selection_changed)
         right_layout.addWidget(self.bout_list, 1)
         splitter.addWidget(right)
-        splitter.setSizes([190, 950, 280])
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 0)
+        splitter.setSizes([250, 830, 315])
         outer.addWidget(splitter, 1)
 
         self.timeline = TimelineWidget()
@@ -242,18 +277,43 @@ class MainWindow(QMainWindow):
         self.timeline.boutChanged.connect(self._change_bout)
         self.timeline.boutEditStarted.connect(self._checkpoint)
         self.timeline.deleteRequested.connect(self.delete_bout_by_id)
+        self.timeline.boundarySnapRequested.connect(self.snap_bout_boundary)
         self.timeline.scrubStarted.connect(self._begin_timeline_scrub)
         self.timeline.scrubFinished.connect(self._finish_timeline_scrub)
+        zoom_controls = QHBoxLayout()
+        zoom_controls.setContentsMargins(4, 0, 4, 0)
+        zoom_controls.addWidget(QLabel("Timeline zoom"))
+        fit_zoom = QPushButton("Fit")
+        fit_zoom.setToolTip("Fit the full video timeline in the window")
+        fit_zoom.clicked.connect(self.fit_timeline_zoom)
+        zoom_controls.addWidget(fit_zoom)
+        self.precision_zoom_button = QPushButton("Precision")
+        self.precision_zoom_button.setToolTip("Zoom to about eight pixels per source frame around the player cursor")
+        self.precision_zoom_button.clicked.connect(self.enable_precision_zoom)
+        zoom_controls.addWidget(self.precision_zoom_button)
+        self.timeline_zoom_slider = QSlider(Qt.Orientation.Horizontal)
+        self.timeline_zoom_slider.setRange(20, 2400)
+        self.timeline_zoom_slider.setValue(round(self.timeline.pixels_per_second))
+        self.timeline_zoom_slider.setToolTip("Adjust timeline magnification")
+        self.timeline_zoom_slider.valueChanged.connect(self._timeline_zoom_slider_changed)
+        zoom_controls.addWidget(self.timeline_zoom_slider, 1)
+        self.timeline_zoom_label = QLabel("Overview")
+        self.timeline_zoom_label.setMinimumWidth(105)
+        zoom_controls.addWidget(self.timeline_zoom_label)
+        outer.addLayout(zoom_controls)
+        self.timeline.zoomChanged.connect(self._timeline_zoom_from_widget)
         scroll = QScrollArea()
-        scroll.setWidgetResizable(False)
+        scroll.setWidgetResizable(True)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll.setFixedHeight(140)
         scroll.setWidget(self.timeline)
         outer.addWidget(scroll)
         self.timeline_scroll = scroll
         footer = QLabel(
-            "V3 precise profile · Label Slip only · Every unlabeled frame is No slip · 60 FPS / 8-frame export · Wheel scrubs, Ctrl+wheel zooms"
+            "V3 precise profile · Label Slip only · Every unlabeled frame is No slip · Precision zoom centers on the player cursor · Ctrl+wheel also zooms"
         )
+        footer.setWordWrap(True)
         footer.setObjectName("muted")
         outer.addWidget(footer)
         self.setCentralWidget(central)
@@ -265,13 +325,13 @@ class MainWindow(QMainWindow):
         actions = [
             ("New", QKeySequence.StandardKey.New, self.new_project),
             ("Open…", QKeySequence.StandardKey.Open, self.open_project),
-            ("Merge SBL projects…", None, self.merge_sbl_datasets),
             ("Save", QKeySequence.StandardKey.Save, self.save),
             ("Save As…", QKeySequence.StandardKey.SaveAs, self.save_as),
             ("Undo", QKeySequence.StandardKey.Undo, self.undo),
             ("Redo", QKeySequence.StandardKey.Redo, self.redo),
             ("Add videos…", None, self.add_videos),
-            ("Import false positives…", None, self.import_false_positives),
+            ("Merge projects…", None, self.merge_sbl_datasets),
+            ("Import results…", None, self.import_false_positives),
             ("Export dataset…", QKeySequence("Ctrl+E"), self.export_dataset),
         ]
         for text, shortcut, callback in actions:
@@ -284,10 +344,6 @@ class MainWindow(QMainWindow):
                 button = toolbar.widgetForAction(action)
                 if button:
                     button.setObjectName("exportButton")
-        toolbar.addSeparator()
-        tool_note = QLabel("Independent SBL-compatible tool")
-        tool_note.setObjectName("muted")
-        toolbar.addWidget(tool_note)
         shortcut_actions = [
             ("PlayPause", QKeySequence(Qt.Key.Key_Space), self.toggle_play),
             ("PreviousFrame", QKeySequence(Qt.Key.Key_Left), lambda: self.nudge_cursor(-1)),
@@ -360,6 +416,7 @@ class MainWindow(QMainWindow):
                     text += "  [missing]"
                 item = QListWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, video.id)
+                item.setToolTip(video.path)
                 self.video_list.addItem(item)
                 if video.id == selected:
                     self.video_list.setCurrentItem(item)
@@ -376,6 +433,10 @@ class MainWindow(QMainWindow):
             self.media_player.setSource(QUrl())
             self.timeline.set_video(None)
             self._refresh_bouts()
+        has_video = self.current_video is not None
+        self.relink_video_button.setEnabled(has_video)
+        self.remove_video_button.setEnabled(has_video)
+        self._update_timeline_zoom_label()
 
     def _video_selection_changed(self, current, previous) -> None:
         if not current:
@@ -463,7 +524,63 @@ class MainWindow(QMainWindow):
         self.time_label.setText(
             f"Frame {frame:,} / {video.frame_count - 1:,}  ·  {seconds:.3f}s"
         )
+        self._keep_playhead_visible()
         return frame
+
+    def _keep_playhead_visible(self) -> None:
+        if not hasattr(self, "timeline_scroll") or not self.current_video:
+            return
+        pixels_per_frame = self.timeline.pixels_per_second / self.current_video.fps
+        if pixels_per_frame < 1.5:
+            return
+        x = round(self.timeline.frame_to_x(self.current_frame))
+        self.timeline_scroll.ensureVisible(x, 60, 140, 0)
+
+    def _center_timeline_on_playhead(self) -> None:
+        if not self.current_video:
+            return
+        x = round(self.timeline.frame_to_x(self.current_frame))
+
+        def center() -> None:
+            bar = self.timeline_scroll.horizontalScrollBar()
+            bar.setValue(x - self.timeline_scroll.viewport().width() // 2)
+
+        QTimer.singleShot(0, center)
+
+    def _update_timeline_zoom_label(self) -> None:
+        video = self.current_video
+        if not video:
+            self.timeline_zoom_label.setText("Overview")
+            return
+        pixels_per_frame = self.timeline.pixels_per_second / video.fps
+        self.timeline_zoom_label.setText(f"{pixels_per_frame:.1f} px/frame")
+
+    def _timeline_zoom_slider_changed(self, value: int) -> None:
+        self.timeline.set_zoom(value)
+        self._update_timeline_zoom_label()
+        self._center_timeline_on_playhead()
+
+    def _timeline_zoom_from_widget(self, value: float) -> None:
+        with QSignalBlocker(self.timeline_zoom_slider):
+            self.timeline_zoom_slider.setValue(round(value))
+        self._update_timeline_zoom_label()
+        self._center_timeline_on_playhead()
+
+    def enable_precision_zoom(self) -> None:
+        if not self.current_video:
+            return
+        self.timeline.set_zoom(self.timeline.precision_zoom_value())
+        self._timeline_zoom_from_widget(self.timeline.pixels_per_second)
+
+    def fit_timeline_zoom(self) -> None:
+        video = self.current_video
+        if not video:
+            return
+        duration = video.frame_count / video.fps
+        available = max(1, self.timeline_scroll.viewport().width() - 90)
+        self.timeline.set_zoom(max(20.0, available / duration))
+        self._timeline_zoom_from_widget(self.timeline.pixels_per_second)
+        self.timeline_scroll.horizontalScrollBar().setValue(0)
 
     def seek(self, frame: int) -> None:
         video = self.current_video
@@ -722,6 +839,50 @@ class MainWindow(QMainWindow):
             self._pause_for_annotation()
             self.seek(bout.start_frame if boundary == "start" else bout.end_frame_exclusive - 1)
 
+    def snap_selected_boundary(self, boundary: str) -> None:
+        bout = self._selected_bout()
+        if bout:
+            self.snap_bout_boundary(bout.id, boundary)
+
+    def snap_bout_boundary(self, bout_id: str, boundary: str) -> None:
+        video = self.current_video
+        bout = (
+            next((item for item in video.bouts if item.id == bout_id), None)
+            if video
+            else None
+        )
+        if not video or not bout or boundary not in {"start", "end"}:
+            return
+        self._pause_for_annotation()
+        start, end = bout.start_frame, bout.end_frame_exclusive
+        if boundary == "start":
+            start = self.current_frame
+        else:
+            end = self.current_frame + 1
+        if (
+            start < 0
+            or end > video.frame_count
+            or end <= start
+            or self._overlaps(video, start, end, bout.id)
+        ):
+            self.statusBar().showMessage(
+                "The player cursor cannot become that boundary because the bout would be empty or overlap another bout.",
+                5000,
+            )
+            return
+        if (start, end) == (bout.start_frame, bout.end_frame_exclusive):
+            return
+        self._checkpoint()
+        bout.start_frame, bout.end_frame_exclusive = start, end
+        self.timeline.select_bout(bout.id)
+        self._mark_dirty()
+        self._refresh_bouts()
+        label = "first" if boundary == "start" else "last included"
+        self.statusBar().showMessage(
+            f"Bout {label} frame snapped to player frame {self.current_frame}.",
+            3500,
+        )
+
     def delete_selected_bout(self) -> None:
         video = self.current_video
         current = self.bout_list.currentItem()
@@ -813,6 +974,51 @@ class MainWindow(QMainWindow):
         video.height = replacement.height
         self._mark_dirty()
         self._refresh_all()
+
+    def remove_video(self) -> None:
+        """Remove the selected reference and annotations, never the source file."""
+        video = self.current_video
+        if not video:
+            return
+        bout_count = len(video.bouts)
+        hard_negative_count = len(video.hard_negatives)
+        annotation_summary = ""
+        if bout_count or hard_negative_count:
+            annotation_summary = (
+                f"\n\nThis also removes {bout_count} behavior bout(s) and "
+                f"{hard_negative_count} hard-negative region(s) from this project."
+            )
+        answer = QMessageBox.question(
+            self,
+            "Remove video from project?",
+            f"Remove {video.filename!r} from this annotation project?"
+            f"{annotation_summary}\n\nThe source video file will not be deleted.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        self._checkpoint()
+        removed_index = self.project.videos.index(video)
+        self.media_player.stop()
+        self.media_player.setSource(QUrl())
+        self.reader.close()
+        self.project.videos.remove(video)
+        self.pending_start = None
+        self.current_frame = 0
+        self.timeline.select_bout(None)
+        if self.project.videos:
+            next_index = min(removed_index, len(self.project.videos) - 1)
+            self.current_video_id = self.project.videos[next_index].id
+        else:
+            self.current_video_id = None
+        self._mark_dirty()
+        self._refresh_all()
+        self.statusBar().showMessage(
+            "Video removed from the project. The source file was not deleted; press Ctrl+Z to restore the project entry.",
+            6500,
+        )
 
     def add_class(self) -> None:
         name, ok = QInputDialog.getText(self, "Add behavior", "Behavior name")
@@ -1095,7 +1301,7 @@ class MainWindow(QMainWindow):
                 self.project,
                 destination,
                 overwrite=overwrite,
-                copy_raw_videos=dialog.copy_raw.isChecked(),
+                copy_raw_videos=True,
                 progress=update,
             )
         except InterruptedError:
@@ -1106,7 +1312,12 @@ class MainWindow(QMainWindow):
             return
         finally:
             progress.close()
-        QMessageBox.information(self, "Export complete", f"Validated {stats['clips']} clips from {stats['videos']} videos.\n\n{destination}")
+        QMessageBox.information(
+            self,
+            "Export complete",
+            f"Validated {stats['clips']} clips and copied {stats['raw_videos']} source "
+            f"video(s) into data/raw_videos.\n\n{destination}",
+        )
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._confirm_discard():

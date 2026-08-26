@@ -29,7 +29,15 @@ _CONFIG_IDENTITY_KEYS = {
     "experiment_name",
     "experiment_path",
     "config_path",
+    # Export provenance describes the tool that produced a dataset, not the
+    # data/model contract required to combine it with another SBL project.
+    "sbl_annotator",
     "sbl_dataset_merge",
+}
+
+_DYNAMIC_CONFIG_PATHS = {
+    ("last_training", "pretrained_path"),
+    ("last_training", "output_path"),
 }
 
 
@@ -95,14 +103,47 @@ def _comparable_config(config: dict) -> dict:
 
 
 def _config_mismatches(first: dict, second: dict) -> list[str]:
-    left, right = _flatten(_comparable_config(first)), _flatten(_comparable_config(second))
     mismatches: list[str] = []
-    for key in sorted(set(left) | set(right)):
-        if left.get(key, "<missing>") != right.get(key, "<missing>"):
-            mismatches.append(
-                f"{key}: {left.get(key, '<missing>')!r} != {right.get(key, '<missing>')!r}"
-            )
+
+    def compare_shared(left: dict, right: dict, prefix: str = "") -> None:
+        # A missing setting is not a disagreement: older SBL exports often omit
+        # defaults that newer exports write explicitly. Only settings present in
+        # both projects can conflict.
+        for key in sorted(set(left) & set(right)):
+            name = f"{prefix}.{key}" if prefix else str(key)
+            left_value, right_value = left[key], right[key]
+            if isinstance(left_value, dict) and isinstance(right_value, dict):
+                compare_shared(left_value, right_value, name)
+            elif left_value != right_value:
+                mismatches.append(f"{name}: {left_value!r} != {right_value!r}")
+
+    compare_shared(_comparable_config(first), _comparable_config(second))
     return mismatches
+
+
+def _merge_config_values(first: dict, second: dict, prefix: tuple[str, ...] = ()) -> dict:
+    """Union compatible settings, preferring project A when both define a value."""
+    merged = copy.deepcopy(first)
+    for key, second_value in second.items():
+        key_name = str(key)
+        path = prefix + (key_name,)
+        if not prefix and key_name in _CONFIG_IDENTITY_KEYS:
+            continue
+        if path in _DYNAMIC_CONFIG_PATHS:
+            continue
+        if key not in merged:
+            merged[key] = copy.deepcopy(second_value)
+            continue
+        first_value = merged[key]
+        if isinstance(first_value, dict) and isinstance(second_value, dict):
+            merged[key] = _merge_config_values(first_value, second_value, path)
+    return merged
+
+
+def _settings_only_in(first: dict, second: dict) -> list[str]:
+    left = _flatten(_comparable_config(first))
+    right = _flatten(_comparable_config(second))
+    return sorted(set(left) - set(right))
 
 
 def _inspect_clip(path: Path) -> tuple[int, float]:
@@ -200,7 +241,7 @@ def verify_merge_compatibility(first: SBLProject, second: SBLProject) -> None:
         if len(errors) > 40:
             preview += f"\n- …and {len(errors) - 40} more mismatches"
         raise ValueError(
-            "The SBL projects are not configured identically. Merge was refused:\n"
+            "The SBL projects contain conflicting settings. Merge was refused:\n"
             + preview
         )
 
@@ -241,6 +282,9 @@ def merge_sbl_projects(
 ) -> SBLMergeResult:
     first, second = load_sbl_project(project_a), load_sbl_project(project_b)
     verify_merge_compatibility(first, second)
+    merged_base_config = _merge_config_values(first.config, second.config)
+    settings_from_a = _settings_only_in(first.config, second.config)
+    settings_from_b = _settings_only_in(second.config, first.config)
     destination = Path(destination).expanduser().resolve()
     if destination in {first.root, second.root}:
         raise ValueError("The merged destination must differ from both source projects.")
@@ -372,7 +416,9 @@ def merge_sbl_projects(
             "tool": "SBL Annotator",
             "operation": "merge_sbl_projects",
             "source_projects": [str(first.root), str(second.root)],
-            "verified_compatible_settings": _comparable_config(first.config),
+            "verified_compatible_settings": _comparable_config(merged_base_config),
+            "settings_filled_from_project_a": settings_from_a,
+            "settings_filled_from_project_b": settings_from_b,
             "clips": len(merged_annotations),
             "duplicate_clips_skipped": duplicates,
             "raw_videos": raw_count,
@@ -382,7 +428,7 @@ def merge_sbl_projects(
         ) as handle:
             json.dump(audit, handle, indent=2, ensure_ascii=False)
             handle.write("\n")
-        config = copy.deepcopy(first.config)
+        config = merged_base_config
         if isinstance(config.get("last_training"), dict):
             config["last_training"]["pretrained_path"] = None
             config["last_training"]["output_path"] = None
@@ -397,7 +443,9 @@ def merge_sbl_projects(
                 "experiment_name": destination.name,
                 "sbl_dataset_merge": {
                     "source_projects": [first.root.name, second.root.name],
-                    "settings_verified_identical": True,
+                    "shared_settings_verified_nonconflicting": True,
+                    "settings_filled_from_project_a": settings_from_a,
+                    "settings_filled_from_project_b": settings_from_b,
                     "duplicate_clips_skipped": duplicates,
                 },
             }

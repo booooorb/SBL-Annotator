@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPen, QWheelEvent
 from PySide6.QtWidgets import QMenu, QWidget
@@ -15,6 +17,8 @@ class TimelineWidget(QWidget):
     deleteRequested = Signal(str)
     scrubStarted = Signal()
     scrubFinished = Signal()
+    zoomChanged = Signal(float)
+    boundarySnapRequested = Signal(str, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -47,6 +51,26 @@ class TimelineWidget(QWidget):
     def set_current_frame(self, frame: int) -> None:
         self.current_frame = frame
         self.update()
+
+    def set_zoom(self, pixels_per_second: float) -> None:
+        maximum = 2400.0
+        if self.video:
+            duration = self.video.frame_count / self.video.fps
+            if duration > 0:
+                maximum = min(maximum, (16_000_000 - 90) / duration)
+        value = max(20.0, min(maximum, float(pixels_per_second)))
+        if abs(value - self.pixels_per_second) < 0.01:
+            return
+        self.pixels_per_second = value
+        self._update_width()
+        self.update()
+        self.zoomChanged.emit(value)
+
+    def precision_zoom_value(self) -> float:
+        """Aim for eight screen pixels per exact source frame."""
+        if not self.video:
+            return 1200.0
+        return min(2400.0, max(600.0, self.video.fps * 8.0))
 
     def set_pending_start(self, frame: int | None) -> None:
         self.pending_start = frame
@@ -147,10 +171,8 @@ class TimelineWidget(QWidget):
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
-            self.pixels_per_second = max(20.0, min(1200.0, self.pixels_per_second * factor))
-            self._update_width()
-            self.update()
+            factor = 1.2 if event.angleDelta().y() > 0 else 1 / 1.2
+            self.set_zoom(self.pixels_per_second * factor)
             event.accept()
             return
         delta = event.angleDelta().y() or event.angleDelta().x()
@@ -170,9 +192,16 @@ class TimelineWidget(QWidget):
         self.selected_bout_id = bout.id
         self.boutSelected.emit(bout.id)
         menu = QMenu(self)
+        snap_start = menu.addAction("Snap start to playhead")
+        snap_end = menu.addAction("Snap end to playhead")
+        menu.addSeparator()
         delete_action = menu.addAction("Delete bout")
         selected = menu.exec(event.globalPos())
-        if selected == delete_action:
+        if selected == snap_start:
+            self.boundarySnapRequested.emit(bout.id, "start")
+        elif selected == snap_end:
+            self.boundarySnapRequested.emit(bout.id, "end")
+        elif selected == delete_action:
             self.deleteRequested.emit(bout.id)
 
     def paintEvent(self, event) -> None:
@@ -194,6 +223,19 @@ class TimelineWidget(QWidget):
             painter.drawText(int(x + 4), 23, f"{tick:g}s")
             painter.setPen(QPen(QColor("#343943"), 1))
             tick += 1.0 if self.pixels_per_second >= 70 else 5.0
+        pixels_per_frame = self.pixels_per_second / self.video.fps
+        if pixels_per_frame >= 3.0:
+            first = self.x_to_frame(max(70.0, event.rect().left()))
+            last = self.x_to_frame(event.rect().right())
+            label_every = max(1, math.ceil(55.0 / pixels_per_frame))
+            painter.setPen(QPen(QColor("#4a505b"), 1))
+            for frame in range(first, last + 1):
+                x = self.frame_to_x(frame)
+                painter.drawLine(int(x), 31, int(x), 34)
+                if frame % label_every == 0:
+                    painter.setPen(QColor("#a6adba"))
+                    painter.drawText(int(x + 3), 32, f"f{frame}")
+                    painter.setPen(QPen(QColor("#4a505b"), 1))
         painter.setPen(QColor("#f5a316"))
         painter.drawText(QRectF(7, 43, 58, 34), Qt.AlignmentFlag.AlignVCenter, "Behavior")
         painter.setPen(QColor("#99a1ae"))

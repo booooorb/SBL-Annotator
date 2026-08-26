@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import shutil
 import tempfile
 from collections import Counter, defaultdict
@@ -23,11 +24,17 @@ def _safe_video_names(project: Project) -> dict[str, str]:
     counts: Counter[str] = Counter()
     result: dict[str, str] = {}
     for video in project.videos:
-        base = Path(video.path).stem.replace("/", "_").replace("\\", "_") or "video"
+        base = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(video.path).stem).strip("._-")
+        base = base or "video"
         counts[base] += 1
         suffix = "" if counts[base] == 1 else f"_{counts[base]:02d}"
         result[video.id] = base + suffix
     return result
+
+
+def _raw_video_filename(video, output_name: str) -> str:
+    suffix = Path(video.path).suffix.lower() or ".mp4"
+    return f"{output_name}{suffix}"
 
 
 def _write_clip(source_path: str, destination: Path, window: ExportWindow, fps: float) -> None:
@@ -65,7 +72,7 @@ def _write_clip(source_path: str, destination: Path, window: ExportWindow, fps: 
             writer.release()
 
 
-def _config(project: Project) -> dict:
+def _config(project: Project, *, raw_videos_included: bool) -> dict:
     settings = project.export_defaults
     return {
         "data_dir": "data",
@@ -87,11 +94,18 @@ def _config(project: Project) -> dict:
             "label_policy": "exact behavior bouts; all other source frames are background",
             "sampling": "round(source_fps / target_fps)",
             "random_seed": settings.random_seed,
+            "raw_videos_included": raw_videos_included,
         },
     }
 
 
-def validate_export(root: Path, project: Project) -> dict[str, int]:
+def validate_export(
+    root: Path,
+    project: Project,
+    *,
+    require_raw_videos: bool = True,
+    video_names: dict[str, str] | None = None,
+) -> dict[str, int]:
     annotation_path = root / "data" / "annotations" / "annotations.json"
     with annotation_path.open("r", encoding="utf-8") as handle:
         annotations = json.load(handle)
@@ -124,9 +138,27 @@ def validate_export(root: Path, project: Project) -> dict[str, int]:
             errors.append(f"Wrong FPS for {item['id']}: {fps}.")
         if "\\" in item["id"]:
             errors.append(f"Non-portable path in {item['id']}.")
+    raw_count = 0
+    if require_raw_videos:
+        names = video_names or _safe_video_names(project)
+        raw_root = root / "data" / "raw_videos"
+        for video in project.videos:
+            raw_name = _raw_video_filename(video, names[video.id])
+            copied = raw_root / raw_name
+            source = Path(video.path)
+            if not copied.is_file():
+                errors.append(f"Missing copied source video data/raw_videos/{raw_name}.")
+                continue
+            raw_count += 1
+            if source.is_file() and copied.stat().st_size != source.stat().st_size:
+                errors.append(f"Copied source video has the wrong size: {raw_name}.")
     if errors:
         raise ValueError("Export validation failed:\n" + "\n".join(errors))
-    return {"clips": len(clips), "videos": len(project.videos)}
+    return {
+        "clips": len(clips),
+        "videos": len(project.videos),
+        "raw_videos": raw_count,
+    }
 
 
 def export_project(
@@ -146,27 +178,36 @@ def export_project(
     destination.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.staging-", dir=destination.parent))
     try:
+        should_copy_raw = True if copy_raw_videos is None else bool(copy_raw_videos)
         clips_root = staging / "data" / "clips"
         annotations_root = staging / "data" / "annotations"
         raw_root = staging / "data" / "raw_videos"
         models_root = staging / "models" / "behavior_heads"
         for folder in (clips_root, annotations_root, raw_root, models_root):
             folder.mkdir(parents=True, exist_ok=True)
-        with (staging / "config.yaml").open("w", encoding="utf-8", newline="\n") as handle:
-            yaml.safe_dump(_config(project), handle, sort_keys=False, allow_unicode=True)
-
         names = _safe_video_names(project)
+        with (staging / "config.yaml").open("w", encoding="utf-8", newline="\n") as handle:
+            yaml.safe_dump(
+                _config(project, raw_videos_included=should_copy_raw),
+                handle,
+                sort_keys=False,
+                allow_unicode=True,
+            )
+
         windows = plan_export_windows(project)
         by_video: dict[str, list[ExportWindow]] = defaultdict(list)
         for item in windows:
             by_video[item.video_id].append(item)
         annotations: list[dict] = []
         audit: list[dict] = []
+        raw_video_records: list[dict] = []
         manifest_rows: list[dict] = []
-        total = len(windows)
+        total = len(windows) + (len(project.videos) if should_copy_raw else 0)
         done = 0
         for video in project.videos:
             output_name = names[video.id]
+            raw_video_name = _raw_video_filename(video, output_name)
+            raw_video_relative = f"data/raw_videos/{raw_video_name}"
             video_clip_root = clips_root / output_name
             video_clip_root.mkdir(parents=True, exist_ok=True)
             interval = frame_interval(video.fps, project.export_defaults.target_fps)
@@ -180,6 +221,7 @@ def export_project(
                 metadata = {
                     "source_video": output_name,
                     "source_video_path": Path(video.path).as_posix(),
+                    "raw_video_path": raw_video_relative if should_copy_raw else None,
                     "bulk_extracted": True,
                     "sub_start_frame": window.target_start,
                     "clip_name": filename,
@@ -236,14 +278,20 @@ def export_project(
                 if progress:
                     progress(done, total, relative_id)
 
-            should_copy = (
-                project.export_defaults.copy_raw_videos
-                if copy_raw_videos is None
-                else copy_raw_videos
-            )
-            if should_copy:
-                suffix = Path(video.path).suffix.lower() or ".mp4"
-                shutil.copy2(video.path, raw_root / f"{output_name}{suffix}")
+            if should_copy_raw:
+                copied_path = raw_root / raw_video_name
+                shutil.copy2(video.path, copied_path)
+                raw_video_records.append(
+                    {
+                        "source_video_id": video.id,
+                        "original_path": Path(video.path).as_posix(),
+                        "export_path": raw_video_relative,
+                        "bytes": copied_path.stat().st_size,
+                    }
+                )
+                done += 1
+                if progress:
+                    progress(done, total, raw_video_relative)
 
         annotation_payload = {"classes": project.class_names(), "clips": annotations}
         with (annotations_root / "annotations.json").open(
@@ -265,7 +313,11 @@ def export_project(
                         "mixed_clips": "frame labels are never promoted from the primary clip label",
                         "primary_tie": "prefer a non-background class",
                     },
-                    "settings": project.to_dict()["export_defaults"],
+                    "settings": {
+                        **project.to_dict()["export_defaults"],
+                        "copy_raw_videos": should_copy_raw,
+                    },
+                    "raw_videos": raw_video_records,
                     "records": audit,
                 },
                 handle,
@@ -281,7 +333,12 @@ def export_project(
             writer.writeheader()
             writer.writerows(manifest_rows)
 
-        stats = validate_export(staging, project)
+        stats = validate_export(
+            staging,
+            project,
+            require_raw_videos=should_copy_raw,
+            video_names=names,
+        )
         if destination.exists():
             backup = destination.with_name(f".{destination.name}.previous")
             if backup.exists():

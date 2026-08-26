@@ -77,8 +77,12 @@ class ExportDialog(QDialog):
         self.seed.setRange(0, 2_147_483_647)
         self.seed.setValue(settings.random_seed)
         form.addRow("Random seed", self.seed)
-        self.copy_raw = QCheckBox("Copy source videos into data/raw_videos")
-        self.copy_raw.setChecked(settings.copy_raw_videos)
+        self.copy_raw = QCheckBox("Include source videos in data/raw_videos (SBL layout)")
+        self.copy_raw.setChecked(True)
+        self.copy_raw.setEnabled(False)
+        self.copy_raw.setToolTip(
+            "SBL Annotator exports always include lossless copies of the source videos."
+        )
         form.addRow("", self.copy_raw)
         layout.addLayout(form)
         self.buttons = QDialogButtonBox(
@@ -109,7 +113,7 @@ class ExportDialog(QDialog):
         settings.normal_margin_seconds = self.normal_margin.value()
         settings.hard_negative_margin_seconds = self.hard_margin.value()
         settings.random_seed = self.seed.value()
-        settings.copy_raw_videos = self.copy_raw.isChecked()
+        settings.copy_raw_videos = True
 
 
 class SBLProjectMergeDialog(QDialog):
@@ -121,9 +125,10 @@ class SBLProjectMergeDialog(QDialog):
         self.setMinimumWidth(650)
         layout = QVBoxLayout(self)
         note = QLabel(
-            "This combines data/clips, annotations, and optional raw videos. "
-            "Both projects must use the same classes, configuration, target FPS, "
-            "and frames per clip. Trained models are not merged; retrain the new dataset."
+            "This combines data/clips, annotations, and raw videos. Classes, target "
+            "FPS, frames per clip, and settings present in both projects must agree. "
+            "Settings found in only one config are carried into the merged project. "
+            "Trained models are not merged; retrain the new dataset."
         )
         note.setWordWrap(True)
         note.setObjectName("muted")
@@ -146,8 +151,8 @@ class SBLProjectMergeDialog(QDialog):
         layout.addLayout(form)
 
         warning = QLabel(
-            "The two source folders are read-only during this operation. A mismatch "
-            "or validation error stops the merge without leaving a partial project."
+            "The two source folders are read-only during this operation. A true "
+            "conflict or validation error stops the merge without leaving a partial project."
         )
         warning.setWordWrap(True)
         warning.setObjectName("muted")

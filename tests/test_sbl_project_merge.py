@@ -117,7 +117,63 @@ def test_complete_sbl_project_merge_combines_data_and_annotations(tmp_path) -> N
     )
     assert audit["clips"] == 2
     output_config = yaml.safe_load((destination / "config.yaml").read_text())
-    assert output_config["sbl_dataset_merge"]["settings_verified_identical"] is True
+    assert (
+        output_config["sbl_dataset_merge"][
+            "shared_settings_verified_nonconflicting"
+        ]
+        is True
+    )
+
+
+def test_missing_settings_are_filled_instead_of_rejected(tmp_path) -> None:
+    first = _make_project(
+        tmp_path / "First",
+        clip_name="a",
+        value=10,
+        config_updates={
+            "sbl_annotator": {
+                "export_profile": "v3_precise",
+                "independent_compatible_tool": True,
+                "random_seed": 42,
+            }
+        },
+    )
+    second = _make_project(
+        tmp_path / "Second",
+        clip_name="b",
+        value=20,
+        config_updates={
+            "backbone_model": "videoprism_public_v1_base",
+            "videoprism_model_name": "videoprism_public_v1_base",
+            "default_batch_size": 8,
+            "default_epochs": 40,
+            "default_learning_rate": 0.0001,
+            "default_use_ema": True,
+            "default_use_scheduler": True,
+            "default_weight_decay": 0.001,
+        },
+    )
+    destination = tmp_path / "Combined"
+
+    merge_sbl_projects(first, second, destination)
+
+    config = yaml.safe_load((destination / "config.yaml").read_text())
+    assert config["backbone_model"] == "videoprism_public_v1_base"
+    assert config["default_batch_size"] == 8
+    assert config["default_epochs"] == 40
+    assert config["default_learning_rate"] == 0.0001
+    assert config["sbl_annotator"]["export_profile"] == "v3_precise"
+    merge_info = config["sbl_dataset_merge"]
+    assert "backbone_model" in merge_info["settings_filled_from_project_b"]
+    assert not any(
+        key.startswith("sbl_annotator")
+        for key in merge_info["settings_filled_from_project_a"]
+    )
+
+    audit = json.loads(
+        (destination / "data" / "annotations" / "dataset_merge_audit.json").read_text()
+    )
+    assert "default_epochs" in audit["settings_filled_from_project_b"]
 
 
 def test_merge_refuses_any_dataset_setting_mismatch(tmp_path) -> None:

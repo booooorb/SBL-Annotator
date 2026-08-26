@@ -27,18 +27,27 @@ sbl-annotator
    treats them as `No slip`.
 5. Save the `.sbla.json` project and choose **Export dataset…**.
 
+Every SBL export includes lossless copies of its source videos in
+`data/raw_videos` using portable SBL-safe filenames.
+
+Use **Remove selected video…** to remove a video and its annotations from the
+project. The original source video file is never deleted.
+
 The V3 export profile uses 60 FPS, 8-frame clips, every onset/offset transition
 position, three centered Slip windows, a 2:1 No-slip ratio, and random seed 42.
 Mixed clips retain exact per-frame labels.
 
 Useful controls: `Space` play/pause, arrows move one frame, `Shift` + arrows move
-ten frames, `Delete` removes a bout, and `Ctrl+Z` undoes a change.
+ten frames, `Delete` removes a bout, and `Ctrl+Z` undoes a change. Use
+**Precision** to zoom around the player cursor, then snap a selected bout's start
+or end directly to that cursor with the boundary buttons or right-click menu.
 
 ## Merge SBL projects
 
 Choose **Merge SBL projects…** to combine two complete exported SBL projects.
-The app verifies their classes, configuration, FPS, clip length, and training
-settings before combining clips, annotations, raw videos, and audit files.
+Classes, FPS, clip length, and settings defined by both projects must agree.
+Settings found in only one config are carried into the merged project before
+clips, annotations, raw videos, and audit files are combined.
 
 Both source projects remain unchanged. Model weights are not merged; train a new
 model on the combined dataset.
